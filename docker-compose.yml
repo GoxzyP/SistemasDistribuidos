@@ -16,11 +16,14 @@ services:
     container_name: order
     environment:
       CATALOG_URL: http://catalog:8001
+      PAYMENT_URL: http://payment:8004
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:
       - "8002:8002"
     depends_on:
       catalog:
+        condition: service_started
+      payment:
         condition: service_started
       rabbitmq:
         condition: service_healthy
@@ -39,6 +42,14 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    networks:
+      - ticketmei-net
+
+  payment:
+    build: ./payment
+    container_name: payment
+    ports:
+      - "8004:8004"
     networks:
       - ticketmei-net
 

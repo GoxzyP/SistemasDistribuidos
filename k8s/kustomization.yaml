@@ -15,6 +15,8 @@ resources:
   - order/service.yaml
   - notification/deployment.yaml
   - notification/service.yaml
+  - payment/deployment.yaml
+  - payment/service.yaml
   - api-gateway/deployment.yaml
   - api-gateway/service.yaml
   - redis/deployment.yaml
@@ -44,3 +46,4 @@ configMapGenerator:
       - grafana/dashboards/dashboard-gateway-catalog.json
       - grafana/dashboards/dashboard-order-notification.json
       - grafana/dashboards/rabbitmq-overview.json
+      - grafana/dashboards/dashboard-payment-circuit-breaker.json
