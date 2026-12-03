@@ -18,11 +18,7 @@ spec:
       containers:
         - name: api-gateway
           #The tag is updated automatically by the CI/CD pipeline (Git SHA).
-<<<<<<< HEAD
-          image: ghcr.io/goxzyp/sistemasdistribuidos/api-gateway:e1d9204f33542b5849f67e3091ddeb71ec3cac62
-=======
-          image: ghcr.io/goxzyp/sistemasdistribuidos/api-gateway:697c814a33615faaa775cf98115ac4d0b6711880
->>>>>>> 9061b2b2d5f1382f89981fdfbac0b364c35e63dc
+          image: ghcr.io/goxzyp/sistemasdistribuidos/api-gateway:680cbbe70434b735353dad8c7f261da7b0273760
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8000

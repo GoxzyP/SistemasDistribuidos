@@ -17,7 +17,11 @@ spec:
       enableServiceLinks: false
       containers:
         - name: catalog
+<<<<<<< HEAD
           image: ghcr.io/goxzyp/sistemasdistribuidos/catalog:697c814a33615faaa775cf98115ac4d0b6711880
+=======
+          image: ghcr.io/goxzyp/sistemasdistribuidos/catalog:680cbbe70434b735353dad8c7f261da7b0273760
+>>>>>>> 4aae047074f71d9d944644670a29bd373bffd755
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8001
