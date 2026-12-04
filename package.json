@@ -1,0 +1,21 @@
+{
+  "name": "sistemasdistribuidos",
+  "version": "1.0.0",
+  "description": "**TicketMEI** is a  microservices-based ticket purchasing and event management platform designed to handle high-concurrency traffic efficiently. The system solves the challenge of traffic spikes during popular event ticket drops by decoupling critical ordering paths from non-critical background tasks.",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GoxzyP/SistemasDistribuidos.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/GoxzyP/SistemasDistribuidos/issues"
+  },
+  "homepage": "https://github.com/GoxzyP/SistemasDistribuidos#readme"
+}
