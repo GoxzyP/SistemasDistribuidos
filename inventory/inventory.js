@@ -167,7 +167,44 @@ const releasesTotal = new client.Counter({
   help: "Results of POST /inventory/release",
   labelNames: ["result"],
   registers: [register],
+  
 });
+
+/*•	raft_is_leader: Gauge indicando o papel do nó (1=Líder, 0=Seguidor).
+•	raft_current_term: Gauge do número de época Raft.
+•	raft_commit_index: Gauge do último índice do log que foi committed.
+•	raft_replication_latency_seconds: Histogram para medir o tempo de replicação do registo do líder para o seguidor.
+*/
+
+const raftIsLeader = new client.Gauge({
+  name: "raft_is_leader",
+  help: "Indicates the role of the node (1=Leader, 0=Follower)",
+  labelNames: ["node_id"],
+  registers: [register],
+});
+
+const raftCurrentTerm = new client.Gauge({
+  name: "raft_current_term",
+  help: "Raft epoch number",
+  labelNames: ["node_id"],
+  registers: [register],
+});
+
+const raftCommitIndex = new client.Gauge({
+  name: "raft_commit_index",
+  help: "Last log index that was committed",
+  labelNames: ["node_id"],
+  registers: [register],
+});
+
+const raftReplicationLatency = new client.Histogram({
+  name: "raft_replication_latency_seconds",
+  help: "Time taken to replicate a log entry from leader to follower",
+  labelNames: ["node_id"],
+  buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10],
+  registers: [register],
+});
+
 
 // The gauge is filled on every scrape from the current stock.
 new client.Gauge({
