@@ -975,7 +975,6 @@ app.post("/orders", async (req, res) => {
     }
 
     // Step 2: charge the customer (retry with jitter + Circuit Breaker).
-    let payment;
 
     try {
         payment = await chargeOrder(order);

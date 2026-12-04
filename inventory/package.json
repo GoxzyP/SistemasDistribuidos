@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "description": "Inventory service for TicketMEI: ticket stock with reservations, releases (Saga compensation) and Prometheus metrics",
   "main": "inventory.js",
-  "type": "module",
   "scripts": {
     "start": "node inventory.js"
   },
