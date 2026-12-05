@@ -7,7 +7,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev
 
-COPY inventory.js ./
+COPY inventory.js raft.js ./
 
 EXPOSE 8005
 CMD ["node", "inventory.js"]
