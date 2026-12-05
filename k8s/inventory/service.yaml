@@ -2,10 +2,28 @@ apiVersion: v1
 kind: Service
 metadata:
   name: inventory
+  namespace: ticketmei
   labels:
     app: inventory
 spec:
   type: ClusterIP
+  selector:
+    app: inventory
+  ports:
+    - name: http
+      port: 8005
+      targetPort: 8005
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-headless
+  namespace: ticketmei
+  labels:
+    app: inventory
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
   selector:
     app: inventory
   ports:
