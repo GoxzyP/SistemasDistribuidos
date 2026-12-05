@@ -1,12 +1,41 @@
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: v1
+kind: Service
 metadata:
   name: inventory
-  labels:
-    app: inventory
+  namespace: ticketmei
 spec:
-  # One replica: the stock lives in memory, so a second replica would have its own stock.
-  replicas: 1
+  selector:
+    app: inventory
+  ports:
+    - name: http
+      port: 8005
+      targetPort: 8005
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-headless
+  namespace: ticketmei
+spec:
+  clusterIP: None
+  selector:
+    app: inventory
+  ports:
+    - name: http
+      port: 8005
+      targetPort: 8005
+    - name: raft
+      port: 9005
+      targetPort: 9005
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: inventory
+  namespace: ticketmei
+spec:
+  serviceName: inventory-headless
+  replicas: 3
   selector:
     matchLabels:
       app: inventory
@@ -21,7 +50,19 @@ spec:
           image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:680cbbe70434b735353dad8c7f261da7b0273760
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8005
+            - name: http
+              containerPort: 8005
+            - name: raft
+              containerPort: 9005
+          env:
+            - name: PORT
+              value: "8005"
+            - name: RAFT_PORT
+              value: "9005"
+            - name: PEERS
+              value: "inventory-0.inventory-headless.ticketmei.svc.cluster.local:9005,inventory-1.inventory-headless.ticketmei.svc.cluster.local:9005,inventory-2.inventory-headless.ticketmei.svc.cluster.local:9005"
+            - name: DATA_DIR
+              value: "/data/raft"
           readinessProbe:
             httpGet:
               path: /metrics
@@ -40,3 +81,14 @@ spec:
               memory: 64Mi
             limits:
               memory: 256Mi
+          volumeMounts:
+            - name: raft-data
+              mountPath: /data/raft
+  volumeClaimTemplates:
+    - metadata:
+        name: raft-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
