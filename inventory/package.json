@@ -9,6 +9,7 @@
   "license": "ISC",
   "dependencies": {
     "@coaty/consensus.raft": "^1.0.0",
+    "@distributed-cordis/raft-logic": "^0.3.15",
     "express": "^5.3.0",
     "prom-client": "^15.1.3"
   }

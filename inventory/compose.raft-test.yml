@@ -1,0 +1,52 @@
+
+services:
+  raft1:
+    build:
+      context: .
+      dockerfile: Dockerfile.raft-test
+    container_name: raft1
+    environment:
+      RAFT_ID: "1"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=raft1:9005,2=raft2:9005,3=raft3:9005"
+    volumes:
+      - raft1-data:/data
+    networks:
+      - raft-network
+
+  raft2:
+    build:
+      context: .
+      dockerfile: Dockerfile.raft-test
+    container_name: raft2
+    environment:
+      RAFT_ID: "2"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=raft1:9005,2=raft2:9005,3=raft3:9005"
+    volumes:
+      - raft2-data:/data
+    networks:
+      - raft-network
+
+  raft3:
+    build:
+      context: .
+      dockerfile: Dockerfile.raft-test
+    container_name: raft3
+    environment:
+      RAFT_ID: "3"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=raft1:9005,2=raft2:9005,3=raft3:9005"
+    volumes:
+      - raft3-data:/data
+    networks:
+      - raft-network
+
+networks:
+  raft-network:
+    driver: bridge
+
+volumes:
+  raft1-data:
+  raft2-data:
+  raft3-data:
