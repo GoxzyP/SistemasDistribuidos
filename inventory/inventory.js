@@ -56,9 +56,30 @@
 //
 // ===========================================================================
 
+
 const express = require("express");
 const client = require("prom-client");
 
+let createRaftNode;
+let propose;
+let getRaftStatus;
+let stopRaft;
+let readRaftIndex;
+let waitForRaftLeader;
+
+async function initializeRaft() {
+  const raft = await import("./raft.mjs");
+
+  const raftNode = await raft.createRaftNode({
+    apply: applyInventoryCommand
+  });
+
+  propose = raftNode.propose;
+  getRaftStatus = raftNode.status;
+  stopRaft = raftNode.stop;
+  readRaftIndex = raftNode.readIndex;
+  waitForRaftLeader = raftNode.waitForLeader;
+}
 // ---------------------------------------------------------------------------
 // Configuration
 // ---------------------------------------------------------------------------
@@ -130,8 +151,7 @@ const stocks = new Map();
 // process restarts.
 const reservations = new Map();
 
-for (const [eventId, total] of Object.entries(loadInitialStock()))
-  stocks.set(eventId, { event_id: eventId, total_tickets: total, available_tickets: total });
+const initialStock = loadInitialStock();
 
 // ---------------------------------------------------------------------------
 // Prometheus metrics
@@ -275,6 +295,151 @@ function validateStock(body) {
   return errors;
 }
 
+// Apply the initial stock through a committed Raft entry.
+function applyInventoryCommand(command) {
+  // Initialize stock on all replicas.
+  if (command.type === "INITIALIZE") {
+    if (stocks.size === 0) {
+      for (const [eventId, total] of Object.entries(command.stock)) {
+        stocks.set(eventId, {
+          event_id: eventId,
+          total_tickets: total,
+          available_tickets: total
+        });
+      }
+    }
+
+    return { initialized: true };
+  }
+
+  // Reserve tickets.
+  if (command.type === "RESERVE") {
+    const { event_id, order_id, quantity } = command;
+    const stock = stocks.get(event_id);
+
+    if (!stock) {
+      return {
+        status: 404,
+        body: { error: "Event not found in Inventory", code: "UNKNOWN_EVENT" }
+      };
+    }
+
+    const existing = reservations.get(order_id);
+
+    if (existing) {
+      const sameReservation =
+        existing.event_id === event_id &&
+        existing.quantity === quantity;
+
+      if (!sameReservation || existing.status === "RELEASED") {
+        return {
+          status: 409,
+          body: {
+            error: "Order id already used for another reservation",
+            code: "RESERVATION_CONFLICT"
+          }
+        };
+      }
+
+      return {
+        status: 200,
+        body: { ...existing, available_tickets: stock.available_tickets }
+      };
+    }
+
+    if (stock.available_tickets < quantity) {
+      return {
+        status: 409,
+        body: {
+          error: "Not enough tickets available",
+          code: "OUT_OF_STOCK",
+          available_tickets: stock.available_tickets
+        }
+      };
+    }
+
+    stock.available_tickets -= quantity;
+
+    const reservation = {
+      order_id,
+      event_id,
+      quantity,
+      status: "RESERVED"
+    };
+
+    reservations.set(order_id, reservation);
+
+    return {
+      status: 201,
+      body: { ...reservation, available_tickets: stock.available_tickets }
+    };
+  }
+
+  // Release a reservation.
+  if (command.type === "RELEASE") {
+    const reservation = reservations.get(command.order_id);
+
+    if (!reservation) {
+      return {
+        status: 404,
+        body: {
+          error: "Reservation not found",
+          code: "RESERVATION_NOT_FOUND"
+        }
+      };
+    }
+
+    const stock = stocks.get(reservation.event_id);
+
+    if (reservation.status === "RELEASED") {
+      return {
+        status: 200,
+        replayed: true,
+        body: { ...reservation, available_tickets: stock.available_tickets }
+      };
+    }
+
+    stock.available_tickets = Math.min(
+      stock.total_tickets,
+      stock.available_tickets + reservation.quantity
+    );
+
+    reservation.status = "RELEASED";
+
+    return {
+      status: 200,
+      replayed: false,
+      body: { ...reservation, available_tickets: stock.available_tickets }
+    };
+  }
+
+  // Create or reset stock.
+  if (command.type === "SET_STOCK") {
+    const existed = stocks.has(command.event_id);
+
+    for (const [orderId, reservation] of reservations) {
+      if (reservation.event_id === command.event_id) {
+        reservations.delete(orderId);
+      }
+    }
+
+    const stock = {
+      event_id: command.event_id,
+      total_tickets: command.total_tickets,
+      available_tickets: command.total_tickets
+    };
+
+    stocks.set(command.event_id, stock);
+
+    return {
+      status: existed ? 200 : 201,
+      body: stock
+    };
+  }
+
+  throw new Error(`Unknown inventory command: ${command.type}`);
+}
+
 // ---------------------------------------------------------------------------
 // Application
 // ---------------------------------------------------------------------------
@@ -348,46 +513,45 @@ app.use(express.json());
 // The check and the decrement run in the same synchronous block (no `await`
 // in between). Node.js runs one handler at a time, so two requests can never
 // both take the last tickets: there is no overbooking.
-app.post("/inventory/reserve", (req, res) => {
+app.post("/inventory/reserve", async (req, res) => {
   const body = req.body || {};
   const errors = validateReserve(body);
 
   if (errors.length > 0)
     return res.status(400).json({ error: "Invalid reservation", details: errors });
 
-  const stock = stocks.get(body.event_id);
+    try {
+    const result = await propose({
+      type: "RESERVE",
+      event_id: body.event_id,
+      order_id: body.order_id,
+      quantity: body.quantity
+    });
 
-  if (!stock) {
-    reservationsTotal.inc({ result: "unknown_event" });
-    return res.status(404).json({ error: "Event not found in Inventory", code: "UNKNOWN_EVENT" });
-  }
-
-  const existing = reservations.get(body.order_id);
-
-  if (existing) {
-    const sameReservation = existing.event_id === body.event_id && existing.quantity === body.quantity;
-
-    if (!sameReservation || existing.status === "RELEASED") {
-      reservationsTotal.inc({ result: "conflict" });
-      return res.status(409).json({ error: "Order id already used for another reservation", code: "RESERVATION_CONFLICT" });
+    if (result.status === 404) {
+      reservationsTotal.inc({ result: "unknown_event" });
+    } else if (result.status === 409) {
+      reservationsTotal.inc({
+        result: result.body.code === "OUT_OF_STOCK"
+          ? "insufficient_stock"
+          : "conflict"
+      });
+    } else if (result.status === 200) {
+      reservationsTotal.inc({ result: "replayed" });
+    } else {
+      reservationsTotal.inc({ result: "reserved" });
     }
 
-    reservationsTotal.inc({ result: "replayed" });
-    return res.status(200).json({ ...existing, available_tickets: stock.available_tickets });
+    return res.status(result.status).json(result.body);
+
+  } catch (error) {
+    console.error("Reservation failed:", error);
+
+    return res.status(503).json({
+      error: "Could not complete reservation through Raft",
+      code: "RAFT_UNAVAILABLE"
+    });
   }
-
-  if (stock.available_tickets < body.quantity) {
-    reservationsTotal.inc({ result: "insufficient_stock" });
-    return res.status(409).json({ error: "Not enough tickets available", code: "OUT_OF_STOCK", available_tickets: stock.available_tickets });
-  }
-
-  stock.available_tickets -= body.quantity;
-
-  const reservation = { order_id: body.order_id, event_id: body.event_id, quantity: body.quantity, status: "RESERVED" };
-  reservations.set(body.order_id, reservation);
-
-  reservationsTotal.inc({ result: "reserved" });
-  res.status(201).json({ ...reservation, available_tickets: stock.available_tickets });
 });
 
 // POST /inventory/release
@@ -411,31 +575,36 @@ app.post("/inventory/reserve", (req, res) => {
 // Notes
 // -----
 // The stock never goes above `total_tickets`.
-app.post("/inventory/release", (req, res) => {
+app.post("/inventory/release", async (req, res) => {
   const body = req.body || {};
 
   if (!isText(body.order_id))
     return res.status(400).json({ error: "Invalid release", details: ["order_id is required"] });
 
-  const reservation = reservations.get(body.order_id);
+    try {
+    const result = await propose({
+      type: "RELEASE",
+      order_id: body.order_id
+    });
 
-  if (!reservation) {
-    releasesTotal.inc({ result: "unknown_reservation" });
-    return res.status(404).json({ error: "Reservation not found", code: "RESERVATION_NOT_FOUND" });
+    if (result.status === 404) {
+      releasesTotal.inc({ result: "unknown_reservation" });
+    } else if (result.replayed) {
+      releasesTotal.inc({ result: "replayed" });
+    } else {
+      releasesTotal.inc({ result: "released" });
+    }
+
+    return res.status(result.status).json(result.body);
+
+  } catch (error) {
+    console.error("Release failed:", error);
+
+    return res.status(503).json({
+      error: "Could not complete release through Raft",
+      code: "RAFT_UNAVAILABLE"
+    });
   }
-
-  const stock = stocks.get(reservation.event_id);
-
-  if (reservation.status === "RELEASED") {
-    releasesTotal.inc({ result: "replayed" });
-    return res.status(200).json({ ...reservation, available_tickets: stock.available_tickets });
-  }
-
-  stock.available_tickets = Math.min(stock.total_tickets, stock.available_tickets + reservation.quantity);
-  reservation.status = "RELEASED";
-
-  releasesTotal.inc({ result: "released" });
-  res.status(200).json({ ...reservation, available_tickets: stock.available_tickets });
 });
 
 // GET /inventory/:event_id
@@ -451,7 +620,15 @@ app.post("/inventory/release", (req, res) => {
 //     `event_id`, `total_tickets` and `available_tickets`.
 // 404 : {"error": "Event not found in Inventory"}
 //     If the event has no stock.
-app.get("/inventory/:event_id", (req, res) => {
+app.get("/inventory/:event_id", async (req, res) => {
+  try {
+    await readRaftIndex();
+  } catch (error) {
+    return res.status(503).json({
+      error: "Raft unavailable",
+      code: "RAFT_UNAVAILABLE"
+    });
+  }
   const stock = stocks.get(req.params.event_id);
 
   if (!stock)
@@ -484,26 +661,36 @@ app.get("/inventory/:event_id", (req, res) => {
 // -----
 // `available_tickets` is set to `total_tickets` and the reservations of the
 // event are deleted, so a later release of an old order cannot add tickets.
-app.post("/inventory/stock", (req, res) => {
+app.post("/inventory/stock", async (req, res) => {
   const body = req.body || {};
   const errors = validateStock(body);
 
   if (errors.length > 0)
     return res.status(400).json({ error: "Invalid stock", details: errors });
 
-  const existed = stocks.has(body.event_id);
+    try {
+      const result = await propose({
+        type: "SET_STOCK",
+        event_id: body.event_id,
+        total_tickets: body.total_tickets
+      });
 
-  for (const [orderId, reservation] of reservations)
-    if (reservation.event_id === body.event_id)
-      reservations.delete(orderId);
+      console.log(
+        `Stock of ${body.event_id} set to ${body.total_tickets} tickets`
+      );
 
-  const stock = { event_id: body.event_id, total_tickets: body.total_tickets, available_tickets: body.total_tickets };
-  stocks.set(body.event_id, stock);
+      return res.status(result.status).json(result.body);
 
-  console.log(`Stock of ${stock.event_id} set to ${stock.total_tickets} tickets`);
+    } catch (error) {
+      console.error("Stock update failed:", error);
 
-  res.status(existed ? 200 : 201).json(stock);
+      return res.status(503).json({
+        error: "Could not update stock through Raft",
+        code: "RAFT_UNAVAILABLE"
+      });
+    }
 });
+
 
 // GET /metrics
 //
@@ -512,7 +699,24 @@ app.post("/inventory/stock", (req, res) => {
 // 200 : text/plain
 //     All the metrics of this service in Prometheus text format (scraped by
 //     Prometheus).
-app.get("/metrics", async (req, res) => { res.set("Content-Type", register.contentType); res.end(await register.metrics()); });
+app.get("/metrics", async (req, res) => {
+  try {
+    const status = await getRaftStatus();
+
+    if (status) {
+      const labels = { node_id: process.env.RAFT_ID || "unknown" };
+
+      raftIsLeader.set(labels, status.role === "leader" ? 1 : 0);
+      raftCurrentTerm.set(labels, Number(status.term) || 0);
+      raftCommitIndex.set(labels, Number(status.commitIndex) || 0);
+    }
+
+    res.set("Content-Type", register.contentType);
+    res.end(await register.metrics());
+  } catch (error) {
+    res.status(503).send("Raft metrics unavailable");
+  }
+});
 
 // ---------------------------------------------------------------------------
 // Error handling
@@ -556,4 +760,28 @@ app.use((err, req, res, next) => {
 // ---------------------------------------------------------------------------
 
 // Start the HTTP server on `PORT`.
-app.listen(PORT, () => { console.log(`Inventory running on port ${PORT} (${stocks.size} events in stock)`); });
+async function startServer() {
+  try {
+    await initializeRaft();
+
+    const leaderId = await waitForRaftLeader(30000);
+
+    if (process.env.RAFT_ID === leaderId) {
+      await propose({
+        type: "INITIALIZE",
+        stock: initialStock
+      });
+    }
+
+    app.listen(PORT, () => {
+      console.log(
+        `Inventory running on port ${PORT} (${stocks.size} events in stock)`
+      );
+    });
+  } catch (error) {
+    console.error("Failed to start Inventory:", error);
+    process.exit(1);
+  }
+}
+
+startServer();

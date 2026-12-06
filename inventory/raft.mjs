@@ -2,6 +2,7 @@
 import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 
 import { ThreadedRaftNode } from "@distributed-cordis/raft-logic";
 
@@ -114,6 +115,7 @@ export async function createRaftNode({ apply }) {
 
   let node;
   let stopped = false;
+  const pendingResults = new Map();
 
   function peerUrl(peerId, endpoint) {
     const address = peers.get(String(peerId));
@@ -131,33 +133,30 @@ export async function createRaftNode({ apply }) {
     },
 
     async send(fromId, messages) {
-      // A failed delivery is logged. Raft will retry protocol messages.
-      await Promise.allSettled(
-        (messages || []).map(async message => {
-          try {
-            const response = await fetch(
-              peerUrl(message.to, "/raft/message"),
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json"
-                },
-                body: JSON.stringify(message),
-                signal: AbortSignal.timeout(2000)
-              }
-            );
-
-            if (!response.ok) {
-              throw new Error(`HTTP ${response.status}`);
+      for (const message of messages || []) {
+        try {
+          const response = await fetch(
+            peerUrl(message.to, "/raft/message"),
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify(message),
+              signal: AbortSignal.timeout(2000)
             }
-          } catch (error) {
-            console.warn(
-              `[Raft ${id}] Delivery to ${message.to} failed:`,
-              error.message
-            );
+          );
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
           }
-        })
-      );
+        } catch (error) {
+          console.warn(
+            `[Raft ${id}] Delivery to ${message.to} failed:`,
+            error.message
+          );
+        }
+      }
     },
 
     async sendClientRequest(leaderId, data, options = {}) {
@@ -207,6 +206,17 @@ export async function createRaftNode({ apply }) {
 
       if (!node) {
         res.writeHead(503).end("Raft node not ready");
+        return;
+      }
+
+      if (req.url === "/raft/read-index") {
+        const index = await node.readIndex();
+
+        res.writeHead(200, {
+          "Content-Type": "application/json"
+        });
+
+        res.end(JSON.stringify({ index }));
         return;
       }
 
@@ -280,11 +290,39 @@ export async function createRaftNode({ apply }) {
     workerStorage: {
       kind: "sqlite",
       options: {
-        file: path.join(DATA_DIR, `raft-${id}.sqlite`)
+        file: path.join("/data", `raft-${id}.sqlite`)
       }
     },
 
-    apply,
+    apply: async (entry) => {
+      const entryType = Number(entry && (entry.entryType ?? entry.entry_type ?? 0));
+      if (entryType !== 0 || !entry?.data) return;
+      const command = JSON.parse(
+        Buffer.from(entry.data, "base64").toString("utf8")
+      );
+
+      try {
+        const result = await apply(command, entry);
+
+        const pending = pendingResults.get(command.request_id);
+
+        if (pending) {
+          pending.resolve(result);
+          pendingResults.delete(command.request_id);
+        }
+
+        return result;
+      } catch (error) {
+        const pending = pendingResults.get(command.request_id);
+
+        if (pending) {
+          pending.reject(error);
+          pendingResults.delete(command.request_id);
+        }
+
+        throw error;
+      }
+    },
 
     onStateUpdate(state) {
       console.log(
@@ -306,20 +344,94 @@ export async function createRaftNode({ apply }) {
     id,
     node,
 
+    waitForLeader(timeoutMs = 30000) {
+      return node.waitForLeader(timeoutMs);
+    },
+
     async propose(operation) {
-      return node.clientRequest(
-        JSON.stringify(operation),
-        {
-          waitFor: "apply",
-          timeout: 10000
-        }
-      );
+      const requestId = randomUUID();
+
+      const command = {
+        ...operation,
+        request_id: requestId
+      };
+
+      let resolveResult;
+      let rejectResult;
+
+      const resultPromise = new Promise((resolve, reject) => {
+        resolveResult = resolve;
+        rejectResult = reject;
+      });
+
+      pendingResults.set(requestId, {
+        resolve: resolveResult,
+        reject: rejectResult
+      });
+
+      try {
+        await Promise.all([
+          node.clientRequest(
+            JSON.stringify(command),
+            {
+              waitFor: "apply",
+              timeout: 10000
+            }
+          ),
+          resultPromise
+        ]);
+
+        return await resultPromise;
+      } catch (error) {
+        pendingResults.delete(requestId);
+        throw error;
+      }
     },
 
     async status() {
       return node.status();
     },
 
+    async readIndex() {
+      const status = await node.status();
+
+      let index;
+
+      if (status.role === "leader") {
+        index = await node.readIndex();
+      } else {
+        const leaderId = status.lead;
+
+        if (!leaderId) {
+          throw new Error("Raft leader is unknown");
+        }
+
+        const response = await fetch(
+          peerUrl(leaderId, "/raft/read-index"),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+            signal: AbortSignal.timeout(7000)
+          }
+        );
+
+        if (!response.ok) {
+          throw new Error(`Leader read-index request failed: ${response.status}`);
+        }
+
+        const result = await response.json();
+        index = result.index;
+      }
+
+      await node.waitForCommit(index, {
+        localApply: true,
+        timeout: 10000
+      });
+
+      return index;
+    },
+    
     async stop() {
       if (stopped) return;
       stopped = true;

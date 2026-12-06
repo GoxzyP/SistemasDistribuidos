@@ -1,0 +1,64 @@
+
+services:
+  inventory1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inventory1
+    environment:
+      PORT: "8005"
+      RAFT_ID: "1"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      DATA_DIR: "/data/raft"
+    ports:
+      - "8001:8005"
+    volumes:
+      - inventory1-data:/data
+    networks:
+      - inventory-network
+
+  inventory2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inventory2
+    environment:
+      PORT: "8005"
+      RAFT_ID: "2"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      DATA_DIR: "/data/raft"
+    ports:
+      - "8002:8005"
+    volumes:
+      - inventory2-data:/data
+    networks:
+      - inventory-network
+
+  inventory3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inventory3
+    environment:
+      PORT: "8005"
+      RAFT_ID: "3"
+      RAFT_PORT: "9005"
+      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      DATA_DIR: "/data/raft"
+    ports:
+      - "8003:8005"
+    volumes:
+      - inventory3-data:/data
+    networks:
+      - inventory-network
+
+networks:
+  inventory-network:
+    driver: bridge
+
+volumes:
+  inventory1-data:
+  inventory2-data:
+  inventory3-data:
