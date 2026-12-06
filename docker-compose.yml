@@ -26,7 +26,11 @@ services:
         condition: service_started
       payment:
         condition: service_started
-      inventory:
+      inventory1:
+        condition: service_started
+      inventory2:
+        condition: service_started
+      inventory3:
         condition: service_started
       rabbitmq:
         condition: service_healthy
