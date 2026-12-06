@@ -221,7 +221,15 @@ export async function createRaftNode({ apply }) {
       }
 
       if (req.url === "/raft/message") {
+        const started = Date.now();
+
+        console.log(`[Raft ${id}] Received message from ${body.from}`);
+
         await node.step(body);
+
+        console.log(
+          `[Raft ${id}] Processed message from ${body.from} in ${Date.now() - started}ms`
+        );
 
         res.writeHead(204).end();
         return;

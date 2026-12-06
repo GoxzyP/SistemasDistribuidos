@@ -7,7 +7,7 @@ name: CI/CD
 
 on:
   push:
-    branches: [master, parte3, parte4, parte5]
+    branches: [master, parte3, parte4, parte5, parte6]
     paths-ignore:
       - "k8s/**"
       - "k8s-global/**"
@@ -177,7 +177,7 @@ jobs:
   # -------------------------------------------------------------------------
   update-manifests:
     needs: [changes, build-push]
-    if: needs.build-push.result == 'success'
+    if: needs.build-push.result == 'success' && github.ref_name != 'parte6'
     runs-on: ubuntu-latest
     permissions:
       contents: write
