@@ -82,13 +82,13 @@ services:
     container_name: inventory2
     environment:
       RAFT_ID: "2"
-      PORT: "8005"
+      PORT: "8006"
       RAFT_PEERS: "1=http://inventory1:9005,2=http://inventory2:9005,3=http://inventory3:9005"
       RAFT_ADDR: ":9005"
       INITIAL_STOCK: '{"evt-101":60000,"evt-102":50000,"evt-103":55000,"evt-104":20000}'
       DATA_DIR: /data
     ports:
-      - "8006:8005"
+      - "8006:8006"
     volumes:
       - inventory2_data:/data
     networks:
@@ -99,13 +99,13 @@ services:
     container_name: inventory3
     environment:
       RAFT_ID: "3"
-      PORT: "8005"
+      PORT: "8007"
       RAFT_PEERS: "1=http://inventory1:9005,2=http://inventory2:9005,3=http://inventory3:9005"
       RAFT_ADDR: ":9005"
       INITIAL_STOCK: '{"evt-101":60000,"evt-102":50000,"evt-103":55000,"evt-104":20000}'
       DATA_DIR: /data
     ports:
-      - "8007:8005"
+      - "8007:8007"
     volumes:
       - inventory3_data:/data
     networks:
