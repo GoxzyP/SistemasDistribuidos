@@ -97,8 +97,9 @@
 //     Queue bound to the exchange, consumed by Notification (default `order_created`).
 // MAX_TICKETS_PER_ORDER : int, optional
 //     Ticket limit per order (default `4`).
-// INVENTORY_URL : str, optional
-//     Inventory base URL (default `http://inventory:8005`).
+// INVENTORY_URLS : str, optional
+//     Comma-separated Inventory replica base URLs. INVENTORY_URL remains
+//     supported for a single replica.
 // INVENTORY_TIMEOUT_MS : int, optional
 //     Timeout of each Inventory request in milliseconds (default `2000`).
 // COMPENSATION_MAX_ATTEMPTS : int, optional
@@ -135,9 +136,13 @@ const PAYMENT_MAX_ATTEMPTS = Number(process.env.PAYMENT_MAX_ATTEMPTS) || 3;
 const PAYMENT_RETRY_BASE_MS = Number(process.env.PAYMENT_RETRY_BASE_MS) || 100;
 const PAYMENT_RETRY_MAX_MS = Number(process.env.PAYMENT_RETRY_MAX_MS) || 500;
 
-const INVENTORY_URL = process.env.INVENTORY_URL || "http://inventory:8005";
+const INVENTORY_URLS = (process.env.INVENTORY_URLS || process.env.INVENTORY_URL || "http://inventory:8005")
+  .split(",")
+  .map((url) => url.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 const INVENTORY_TIMEOUT_MS = Number(process.env.INVENTORY_TIMEOUT_MS) || 2000;
 const COMPENSATION_MAX_ATTEMPTS = Number(process.env.COMPENSATION_MAX_ATTEMPTS) || 5;
+let nextInventoryReplica = 0;
 
 const CB_WINDOW_SIZE = Number(process.env.CB_WINDOW_SIZE) || 10;
 const CB_MIN_CALLS = Number(process.env.CB_MIN_CALLS) || 5;
@@ -530,29 +535,44 @@ class InventoryError extends Error {
 //     kind "network" when Inventory cannot be reached, kind "http" when it
 //     answers with an error status (`status` and `code` are filled in).
 async function postInventory(path, body) {
-  let response;
+  const firstReplica = nextInventoryReplica % INVENTORY_URLS.length;
+  nextInventoryReplica = (firstReplica + 1) % INVENTORY_URLS.length;
+  let lastError;
 
-  try {
-    response = await fetch(`${INVENTORY_URL}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(INVENTORY_TIMEOUT_MS),
-    });
+  for (let offset = 0; offset < INVENTORY_URLS.length; offset++) {
+    const inventoryUrl = INVENTORY_URLS[(firstReplica + offset) % INVENTORY_URLS.length];
+    let response;
+
+    try {
+      response = await fetch(`${inventoryUrl}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(INVENTORY_TIMEOUT_MS),
+      });
+    }
+    catch (err) {
+      lastError = err.name === "TimeoutError"
+        ? new InventoryError(`Inventory timed out at ${inventoryUrl}`, { kind: "timeout" })
+        : new InventoryError(`Inventory unavailable at ${inventoryUrl} (${err.message})`, { kind: "network" });
+      continue;
+    }
+
+    const data = await response.json().catch(() => ({}));
+
+    if (response.ok)
+      return data;
+
+    lastError = new InventoryError(
+      data.error || `Inventory returned HTTP ${response.status} at ${inventoryUrl}`,
+      { kind: "http", status: response.status, code: data.code || null }
+    );
+
+    if (response.status < 500)
+      throw lastError;
   }
-  catch (err) {
-    if (err.name === "TimeoutError")
-      throw new InventoryError("Inventory timed out", { kind: "timeout" });
 
-    throw new InventoryError(`Inventory unavailable (${err.message})`, { kind: "network" });
-  }
-
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok)
-    throw new InventoryError(data.error || `Inventory returned HTTP ${response.status}`, { kind: "http", status: response.status, code: data.code || null });
-
-  return data;
+  throw lastError || new InventoryError("No Inventory replicas are configured", { kind: "network" });
 }
 
 // Saga step 1: reserve the tickets of an order in Inventory.

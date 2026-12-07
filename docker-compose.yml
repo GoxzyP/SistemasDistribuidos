@@ -17,7 +17,7 @@ services:
     environment:
       CATALOG_URL: http://catalog:8001
       PAYMENT_URL: http://payment:8004
-      INVENTORY_URL: http://inventory:8005
+      INVENTORY_URLS: http://inventory1:8005,http://inventory2:8006,http://inventory3:8007
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
     ports:
       - "8002:8002"
