@@ -426,6 +426,45 @@ function decodeEntry(rawEntry) {
   return JSON.parse(text);
 }
 
+// Propose a command to the Raft cluster, forwarding it to the leader if necessary.
+
+async function propose(command, forwardPath) {
+  //convert command to JSON string for Raft proposal
+  const payload = JSON.stringify(command);
+
+  try {
+    const raft = await raftNode.clientRequest(payload, {
+      autoForward: true,
+      waitFor: "apply",
+      timeout: 5000,
+    });
+    return { proxied: false, raft };
+  } catch (err) {
+    const leaderId = await resolveLeaderId(err);
+    const leaderUrl = leaderId && leaderId !== String(RAFT_ID) ? raftPeerUrls.get(leaderId) : null;
+
+    if (!forwardPath || !leaderUrl) {
+      throw err;
+    }
+
+    const res = await fetch(`${leaderUrl}${forwardPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: payload,
+    });
+
+    const data = await res.json();
+    if (!res.ok) {
+      throw Object.assign(new Error(data.error || "Proxy request failed"), {
+        status: res.status,
+        data,
+      });
+    }
+
+    return { proxied: true, data };
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Application
 // ---------------------------------------------------------------------------
@@ -704,6 +743,26 @@ app.get("/metrics", async (req, res) => {
   }
 });
 
+//raft endpoint to receive raft messages from other nodes
+app.post("/raft/step", async (req, res) => {
+  if (!raftNode) {
+    return res.status(503).json({ ok: false, error: "Raft node not initialized" });
+  }
+
+  const msg = req.body?.msg ?? req.body;
+  if (!msg || typeof msg !== "object") {
+    return res.status(400).json({ ok: false, error: "Missing Raft message payload" });
+  }
+
+  try {
+    const result = await raftNode.step(msg);
+    return res.status(200).json({ ok: true, result: result ?? null });
+  } catch (error) {
+    console.error("Failed to step Raft message:", error);
+    return res.status(500).json({ ok: false, error: error.message });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Error handling
 // ---------------------------------------------------------------------------
@@ -756,6 +815,7 @@ async function startServer() {
     raftNode = node;
     raftPeerUrls = peerUrls;
 
+    //wait for raft server to be ready before starting the express server
     await new Promise((resolve) => {
       app.listen(PORT, "0.0.0.0", () => {
         console.log(`Inventory running on port ${PORT} (${stocks.size} events in stock)`);
@@ -763,6 +823,7 @@ async function startServer() {
       });
     });
 
+    // Wait for a leader to be elected before proposing the INITIALIZE command.
     const leaderId = await waitForLeader(30000);
 
     if (String(process.env.RAFT_ID) === String(leaderId)) {
