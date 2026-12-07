@@ -66,7 +66,9 @@ jobs:
 
       - name: Saga smoke test (reserve, compensation data, stock)
         run: |
-          curl -fsS http://localhost:8005/inventory/evt-101 > /dev/null
+          curl -fsS http://localhost:8005/inventory1/evt-101 > /dev/null
+          curl -fsS http://localhost:8005/inventory2/evt-101 > /dev/null
+          curl -fsS http://localhost:8005/inventory3/evt-101 > /dev/null
           curl -fsS http://localhost:8002/metrics | grep -q saga_transactions_success_total
           # Stock of 1 ticket: buying 2 gets 409, buying 1 gets 201 and empties the stock, the next purchase gets 409
           curl -fsS -X POST http://localhost:8005/inventory/stock \
