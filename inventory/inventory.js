@@ -57,8 +57,8 @@
 // ===========================================================================
 
 import * as raft from './raft-consensus.mjs';
-const express = require("express");
-const client = require("prom-client");
+import express from 'express';
+import client from 'prom-client';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -815,6 +815,8 @@ async function startServer() {
     raftNode = node;
     raftPeerUrls = peerUrls;
 
+    console.log(`Raft node ${process.env.RAFT_ID} started with peers:`, Array.from(raftPeerUrls.entries()));
+
     //wait for raft server to be ready before starting the express server
     await new Promise((resolve) => {
       app.listen(PORT, "0.0.0.0", () => {
@@ -824,7 +826,7 @@ async function startServer() {
     });
 
     // Wait for a leader to be elected before proposing the INITIALIZE command.
-    const leaderId = await waitForLeader(30000);
+    const leaderId = await raftNode.waitForLeader(30000);
 
     if (String(process.env.RAFT_ID) === String(leaderId)) {
       await propose({
