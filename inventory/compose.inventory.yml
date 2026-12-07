@@ -9,7 +9,7 @@ services:
       PORT: "8005"
       RAFT_ID: "1"
       RAFT_PORT: "9005"
-      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      RAFT_PEERS: "1=http://inventory1:8005,2=http://inventory2:8005,3=http://inventory3:8005"
       DATA_DIR: "/data/raft"
     ports:
       - "8001:8005"
@@ -27,7 +27,7 @@ services:
       PORT: "8005"
       RAFT_ID: "2"
       RAFT_PORT: "9005"
-      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      RAFT_PEERS: "1=http://inventory1:8005,2=http://inventory2:8005,3=http://inventory3:8005"
       DATA_DIR: "/data/raft"
     ports:
       - "8002:8005"
@@ -45,7 +45,7 @@ services:
       PORT: "8005"
       RAFT_ID: "3"
       RAFT_PORT: "9005"
-      RAFT_PEERS: "1=inventory1:9005,2=inventory2:9005,3=inventory3:9005"
+      RAFT_PEERS: "1=http://inventory1:8005,2=http://inventory2:8005,3=http://inventory3:8005"
       DATA_DIR: "/data/raft"
     ports:
       - "8003:8005"

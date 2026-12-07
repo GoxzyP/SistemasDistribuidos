@@ -89,3 +89,17 @@ export async function getReplicaStatus(node) {
 export async function stepDownLeader(node, timeoutMs = 5000) {
   return node.stepDown(timeoutMs);
 }
+
+export async function resolveLeaderId(err, node) {
+  if (err?.leaderId) return String(err.leaderId);
+  if (err?.forwardHint?.id) return String(err.forwardHint.id);
+  if (typeof node?.getLeaderId === "function") {
+    const id = await node.getLeaderId();
+    if (id) return String(id);
+  }
+  if (typeof node?.status === "function") {
+    const st = await node.status();
+    if (st?.lead) return String(st.lead);
+  }
+  return null;
+}

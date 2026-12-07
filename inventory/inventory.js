@@ -280,6 +280,9 @@ function validateStock(body) {
 
 // Apply the initial stock through a committed Raft entry.
 function applyInventoryCommand(command) {
+  if (!command || typeof command !== "object" || !command.type) {
+    return;
+  }
 
   switch (command.type) {
 
@@ -308,7 +311,7 @@ function applyInventoryCommand(command) {
         };
       }
 
-      existing = reservations.get(order_id);
+      const existing = reservations.get(order_id);
 
       if (existing) {
         const sameReservation = existing.event_id === event_id && existing.quantity === quantity;
@@ -416,16 +419,34 @@ function applyInventoryCommand(command) {
 }
 
 function decodeEntry(rawEntry) {
-  const payload = rawEntry?.data ?? rawEntry;
-  const text = payload instanceof Uint8Array
-    ? new TextDecoder().decode(payload)
-    : typeof payload === 'string'
-      ? payload
-      : JSON.stringify(payload);
+  const payload = rawEntry?.data ?? rawEntry?.command ?? rawEntry?.payload ?? rawEntry;
+  if (payload == null) return null;
 
-  return JSON.parse(text);
+  let text =
+    payload instanceof Uint8Array
+      ? new TextDecoder().decode(payload)
+      : typeof payload === "string"
+        ? payload
+        : JSON.stringify(payload);
+
+  text = text.trim();
+  if (!text) return null;
+
+  // Decode base64 payloads (such as "eyJ0eXBlIj...") before JSON.parse
+  if (!text.startsWith("{") && !text.startsWith("[")) {
+    const decoded = Buffer.from(text, "base64").toString("utf8").trim();
+    if (decoded.startsWith("{") || decoded.startsWith("[")) {
+      text = decoded;
+    }
+  }
+
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" && parsed.type ? parsed : null;
+  } catch {
+    return null;
+  }
 }
-
 // Propose a command to the Raft cluster, forwarding it to the leader if necessary.
 
 async function propose(command, forwardPath) {
@@ -433,15 +454,15 @@ async function propose(command, forwardPath) {
   const payload = JSON.stringify(command);
 
   try {
-    const raft = await raftNode.clientRequest(payload, {
+    const result = await raftNode.clientRequest(payload, {
       autoForward: true,
       waitFor: "apply",
       timeout: 5000,
     });
-    return { proxied: false, raft };
+    return { proxied: false, result };
   } catch (err) {
-    const leaderId = await resolveLeaderId(err);
-    const leaderUrl = leaderId && leaderId !== String(RAFT_ID) ? raftPeerUrls.get(leaderId) : null;
+    const leaderId = await raft.resolveLeaderId(err, raftNode);
+    const leaderUrl = leaderId && leaderId !== String(raftNode.id) ? raftPeerUrls.get(leaderId) : null;
 
     if (!forwardPath || !leaderUrl) {
       throw err;
@@ -809,7 +830,11 @@ async function startServer() {
   
   try {
     const { node, peerUrls } = await raft.createRaftReplica({
-      apply: async (rawEntry) => applyInventoryCommand(decodeEntry(rawEntry)),
+      apply: async (rawEntry) => {
+      const command = decodeEntry(rawEntry);
+      if (!command) return;
+      return applyInventoryCommand(command);
+      }
     });
 
     raftNode = node;
@@ -827,12 +852,16 @@ async function startServer() {
 
     // Wait for a leader to be elected before proposing the INITIALIZE command.
     const leaderId = await raftNode.waitForLeader(30000);
+    console.log(`Leader elected: ${leaderId}`);
 
     if (String(process.env.RAFT_ID) === String(leaderId)) {
       await propose({
         type: "INITIALIZE",
         stock: initialStock,
-      });
+      },
+      null // No forwardPath needed for the leader
+      );
+      console.log(`Inventory running on port ${PORT} (${stocks.size} events in stock)`);
     }
 
   } catch (error) {
