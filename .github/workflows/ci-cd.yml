@@ -71,7 +71,7 @@ jobs:
           curl -fsS http://localhost:8005/inventory3/evt-101 > /dev/null
           curl -fsS http://localhost:8002/metrics | grep -q saga_transactions_success_total
           # Stock of 1 ticket: buying 2 gets 409, buying 1 gets 201 and empties the stock, the next purchase gets 409
-          curl -fsS -X POST http://localhost:8005/inventory/stock \
+          curl -fsS -X POST http://localhost:8005/inventory1/stock \
             -H "Content-Type: application/json" \
             -d '{"event_id":"evt-104","total_tickets":1}' > /dev/null
           buy() {
@@ -82,7 +82,7 @@ jobs:
           test "$(buy 2)" = "409"
           test "$(buy 1)" = "201"
           test "$(buy 1)" = "409"
-          curl -fsS http://localhost:8005/inventory/evt-104 | grep -q '"available_tickets":0'
+          curl -fsS http://localhost:8005/inventory1/evt-104 | grep -q '"available_tickets":0'
 
       - name: Show logs on failure
         if: failure()
