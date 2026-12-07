@@ -84,7 +84,7 @@ jobs:
 
       - name: Show logs on failure
         if: failure()
-        run: docker compose logs --tail=50 api-gateway order inventory rabbitmq
+        run: docker compose logs --tail=50 api-gateway order inventory1 inventory2 inventory3  rabbitmq
 
       - name: Short k6 run (smoke, thresholds disabled)
         run: docker compose --profile testing run --rm k6 run --vus 5 --duration 15s --no-thresholds load-test.js
