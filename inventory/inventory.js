@@ -665,8 +665,15 @@ app.post("/inventory/release", (req, res) => {
 //     If the event has no stock.
 app.get("/inventory/:event_id", async (req, res) => {
   try {
-    await readRaftIndex();
+    console.log("raftNode:", raftNode ? "initialized" : "not initialized");
+
+    const readIdx = await raftNode.readIndex();
+    if (readIdx > 0) {
+      await raftNode.waitForCommit(readIdx, { localApply: true });
+    }
   } catch (error) {
+    console.error("readIndex failed:", error);
+    console.error(`[inventory ${process.env.RAFT_ID || "unknown"}] readIndex failed:`, error?.code || error?.name, error?.message, "leaderId:", error?.leaderId);
     return res.status(503).json({
       error: "Raft unavailable",
       code: "RAFT_UNAVAILABLE"
