@@ -725,11 +725,29 @@ app.post("/inventory/stock", async (req, res) => {
         total_tickets: body.total_tickets
       });
 
+      const eventId = String(body.event_id).trim();
+      const stock = stocks?.get?.(eventId);
+
+      if (stocks && !stock) {
+        return res.status(500).json({
+          error: "Stock update did not apply to state",
+          code: "APPLY_INCOMPLETE",
+        });
+      }
+
       console.log(
         `Stock of ${body.event_id} set to ${body.total_tickets} tickets`
       );
 
-      return res.status(result.status).json(result.body);
+      const statusCode = Number.isInteger(result?.status) ? result.status : 200;
+      const payload = result?.body ?? stock ?? {
+        event_id: eventId,
+        total_tickets: Number(body.total_tickets),
+        available_tickets: Number(body.total_tickets),
+        result,
+      };
+
+      return res.status(statusCode).json(payload);
 
     } catch (error) {
       console.error("Stock update failed:", error);
