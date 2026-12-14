@@ -18,7 +18,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: inventory
-          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:680cbbe70434b735353dad8c7f261da7b0273760
+          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:c660f5b7500d6243b14f25dbffb58acd4d1ac370
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

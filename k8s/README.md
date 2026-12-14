@@ -72,3 +72,61 @@ docker run --rm -i -v "${PWD}/k6:/scripts" -e ORDER_URL=http://host.docker.inter
 # same test with the Payment service failing, so the Saga compensations show up
 docker run --rm -i -v "${PWD}/k6:/scripts" -e MODE=faults -e ORDER_URL=http://host.docker.internal:8002 -e INVENTORY_URL=http://host.docker.internal:8005 -e PAYMENT_URL=http://host.docker.internal:8004 grafana/k6:0.49.0 run /scripts/saga-test.js
 ```
+
+## 5. Raft leader failover under reservation load
+
+This test runs 100 continuous VUs against `POST /inventory/reserve`, while a
+separate k6 scenario watches each replica's Raft metrics. It reports the
+observed leader-election window, request error rate during recovery, final
+stock, and whether the surviving replicas have matching commit indexes.
+Use a dedicated event with enough stock; the test does not reset or restore
+stock and creates real reservations.
+
+Open one terminal per port-forward:
+
+```powershell
+kubectl port-forward -n ticketmei svc/inventory 18005:8005
+kubectl port-forward -n ticketmei pod/inventory-0 18100:8005
+kubectl port-forward -n ticketmei pod/inventory-1 18101:8005
+kubectl port-forward -n ticketmei pod/inventory-2 18102:8005
+```
+
+After the Service port-forward is ready, seed the dedicated test event once:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:18005/inventory/stock `
+  -ContentType "application/json" `
+  -Body '{"event_id":"evt-k6-raft","total_tickets":1000000}'
+```
+
+In another terminal, start the test:
+
+```powershell
+docker run --rm -i -v "${PWD}/k6:/scripts" `
+  -e INVENTORY_URL=http://host.docker.internal:18005 `
+  -e REPLICA_URLS=http://host.docker.internal:18100,http://host.docker.internal:18101,http://host.docker.internal:18102 `
+  -e EVENT_ID=evt-k6-raft -e VUS=100 -e DURATION=120s `
+  grafana/k6:0.49.0 run /scripts/raft-failover-test.js
+```
+
+After k6 prints the baseline leader, identify its StatefulSet pod from the
+`node_id` label in that pod's `/metrics` output, then delete that pod once
+while the test is running:
+
+```powershell
+kubectl get pods -n ticketmei -l app=inventory
+kubectl delete pod -n ticketmei inventory-X
+```
+
+Replace `inventory-X` with the leader pod name (for example `inventory-1`).
+The pod ordinal maps to `node_id` as follows: `inventory-0` is node `1`,
+`inventory-1` is node `2`, and `inventory-2` is node `3`.
+The test's leader observer prints an upper-bound election window, measured
+from the last observed leader to the next observed leader. Replica metrics
+are sampled every 200 ms, so the reported time includes polling delay. At the end,
+the JSON summary reports successful reservations, expected out-of-stock
+responses, unexpected errors, transient failover error rate, overbooking
+violations, and replica consistency. At least two replica port-forwards must
+remain reachable through teardown. The deleted pod's port-forward may need to
+be stopped after deletion; a restarted pod is not required for comparing the
+two surviving replicas.
