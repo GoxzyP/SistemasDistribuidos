@@ -131,6 +131,146 @@ jobs:
           echo "Status codes:$codes"
           echo "$codes" | grep -q 429
 
+      - name: Raft leader failover smoke test
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+
+          event_id="evt-ci-raft"
+          total_tickets=1000000
+
+          find_leaders() {
+            for node_id in 1 2 3; do
+              port=$((8004 + node_id))
+              if curl -fsS --max-time 2 "http://localhost:${port}/metrics" \
+                | grep -Eq "^raft_is_leader\\{node_id=\"${node_id}\"\\} 1([.]0+)?$"; then
+                printf '%s\n' "$node_id"
+              fi
+            done
+          }
+
+          leader_ids=""
+          leader_count=0
+          for attempt in $(seq 1 60); do
+            leader_ids="$(find_leaders)"
+            leader_count="$(printf '%s\n' "$leader_ids" | sed '/^$/d' | wc -l)"
+            if [ "$leader_count" -eq 1 ]; then
+              break
+            fi
+            sleep 1
+          done
+          if [ "$leader_count" -ne 1 ]; then
+            echo "Expected exactly one Raft leader, found: ${leader_ids:-none}" >&2
+            exit 1
+          fi
+
+          leader_id="$(printf '%s\n' "$leader_ids" | tr -d '[:space:]')"
+          leader_port=$((8004 + leader_id))
+          seeded=false
+          for attempt in $(seq 1 10); do
+            if curl -fsS --max-time 20 -X POST "http://localhost:${leader_port}/inventory/stock" \
+              -H "Content-Type: application/json" \
+              -d "{\"event_id\":\"${event_id}\",\"total_tickets\":${total_tickets}}" > /dev/null; then
+              seeded=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$seeded" != true ]; then
+            echo "Could not seed the Raft failover test event" >&2
+            exit 1
+          fi
+
+          replicated=false
+          for attempt in $(seq 1 30); do
+            all_replicas_seeded=true
+            for port in 8005 8006 8007; do
+              if ! curl -fsS --max-time 2 "http://localhost:${port}/inventory/${event_id}" \
+                | jq -e --argjson tickets "$total_tickets" \
+                  '.total_tickets == $tickets and .available_tickets == $tickets' > /dev/null; then
+                all_replicas_seeded=false
+              fi
+            done
+            if [ "$all_replicas_seeded" = true ]; then
+              replicated=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$replicated" != true ]; then
+            echo "The seeded stock did not replicate to all Inventory nodes" >&2
+            exit 1
+          fi
+
+          load_node=1
+          if [ "$load_node" -eq "$leader_id" ]; then
+            load_node=2
+          fi
+          load_port=$((8004 + load_node))
+          leader_service="inventory${leader_id}"
+          raft_log="$(mktemp)"
+          cleanup() {
+            if [ -n "${leader_service:-}" ]; then
+              docker compose start "$leader_service" || true
+            fi
+            if [ -f "$raft_log" ]; then
+              cat "$raft_log"
+              rm -f "$raft_log"
+            fi
+          }
+          trap cleanup EXIT
+
+          docker compose --profile testing run --rm --no-deps \
+            -e "INVENTORY_URL=http://inventory${load_node}:${load_port}" \
+            -e "REPLICA_URLS=http://inventory1:8005,http://inventory2:8006,http://inventory3:8007" \
+            -e "EVENT_ID=${event_id}" \
+            -e "VUS=20" \
+            -e "DURATION=30s" \
+            k6 run /ci-scripts/raft-failover-test.js > "$raft_log" 2>&1 &
+          k6_pid=$!
+
+          test_started=false
+          for attempt in $(seq 1 60); do
+            if grep -q 'Baseline leader node_id=' "$raft_log"; then
+              test_started=true
+              break
+            fi
+            if ! kill -0 "$k6_pid" 2>/dev/null; then
+              set +e
+              wait "$k6_pid"
+              k6_status=$?
+              set -e
+              if [ "$k6_status" -eq 0 ]; then
+                echo "The Raft k6 test exited before reporting its baseline leader" >&2
+                exit 1
+              fi
+              exit "$k6_status"
+            fi
+            sleep 0.5
+          done
+          if [ "$test_started" != true ]; then
+            echo "Timed out waiting for the Raft k6 test to start" >&2
+            exit 1
+          fi
+
+          baseline_line="$(grep -oE 'Baseline leader node_id=[0-9]+' "$raft_log" | sed -n '1p')"
+          baseline_id="${baseline_line##*=}"
+          if [ "$baseline_id" != "$leader_id" ]; then
+            echo "Raft leader changed before failover injection (expected ${leader_id}, found ${baseline_id})" >&2
+            set +e
+            wait "$k6_pid"
+            set -e
+            exit 1
+          fi
+
+          sleep 2
+          docker compose stop "$leader_service"
+          set +e
+          wait "$k6_pid"
+          k6_status=$?
+          set -e
+          exit "$k6_status"
+
       - name: Show logs on failure
         if: failure()
         run: docker compose logs --tail=100
