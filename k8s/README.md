@@ -195,3 +195,10 @@ violations, and replica consistency. At least two replica port-forwards must
 remain reachable through teardown. The deleted pod's port-forward may need to
 be stopped after deletion; a restarted pod is not required for comparing the
 two surviving replicas.
+
+
+To reset pods:
+kubectl rollout restart deployment/order -n ticketmei
+kubectl rollout status deployment/order -n ticketmei
+
+swap deployment/x

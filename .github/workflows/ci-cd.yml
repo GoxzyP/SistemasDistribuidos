@@ -3,7 +3,7 @@ name: CI/CD
 # validate        -> builds the Docker Compose stack and runs smoke tests (+ a short k6 run)
 # changes         -> detects which services changed in the push
 # build-push      -> builds only the changed services and publishes them to GHCR, tagged with the Git SHA
-# update-manifests-> writes the new tags in k8s/ and k8s-global/<service>/deployment.yaml; Argo CD then deploys them
+# update-manifests-> writes the new tags in k8s/ and k8s-global/<service>/deployment.yaml(not currently); Argo CD then deploys them
 
 on:
   push:
@@ -348,7 +348,7 @@ jobs:
   # -------------------------------------------------------------------------
   update-manifests:
     needs: [changes, build-push]
-    if: needs.build-push.result == 'success' && github.ref_name != 'parte6'
+    if: needs.build-push.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -360,7 +360,7 @@ jobs:
           SERVICES: ${{ needs.changes.outputs.services }}
         run: |
           for svc in $(echo "$SERVICES" | jq -r '.[]'); do
-            for file in "k8s/$svc/deployment.yaml" "k8s-global/$svc/deployment.yaml"; do
+            for file in "k8s/$svc/deployment.yaml"; do
               [ -f "$file" ] || continue
               sed -i -E "s|(image: ghcr.io/[^/]+/[^/]+/$svc):.*|\1:${GITHUB_SHA}|" "$file"
               grep "image:" "$file"
@@ -371,7 +371,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add k8s k8s-global
+          git add k8s
           if git diff --cached --quiet; then
             echo "No manifest changes"
             exit 0
