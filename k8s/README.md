@@ -56,7 +56,41 @@ Argo CD checks Git every ~3 minutes; use **Refresh** in the UI to speed it up.
 docker run --rm -i -v "${PWD}/k6:/scripts" -e BASE_URL=http://host.docker.internal:8000 grafana/k6:0.49.0 run /scripts/rate-limit-test.js
 ```
 
-## 4. Saga test (1000 purchases of 20 tickets)
+## 4. Circuit breaker test (50 orders/s)
+
+The test runs for six minutes: two minutes with Payment healthy, two minutes
+with Payment degraded, then two minutes after restoring Payment. By default it
+injects an 80% HTTP 500 rate; add `-e FAULT_MODE=latency` to inject 10-second
+Payment latency instead.
+
+Open one terminal per port-forward, plus one to follow Order's circuit-breaker
+transitions:
+
+```powershell
+kubectl port-forward -n ticketmei svc/order 8002:8002
+kubectl port-forward -n ticketmei svc/payment 8004:8004
+kubectl port-forward -n ticketmei svc/prometheus 9090:9090
+kubectl logs -n ticketmei deployment/order --follow
+```
+
+In another terminal, run the default 80% error test:
+
+```powershell
+docker run --rm -i -v "${PWD}/k6:/scripts" -e ORDER_URL=http://host.docker.internal:8002 -e PAYMENT_URL=http://host.docker.internal:8004 grafana/k6:0.49.0 run /scripts/circuit-breaker-test.js
+```
+
+For the 10-second latency test, use the same command with
+`-e FAULT_MODE=latency`.
+
+Open http://localhost:9090 and query `circuit_breaker_state`:
+`0` = CLOSED, `1` = OPEN, `2` = HALF_OPEN. The expected transitions are
+CLOSED -> OPEN during degradation, then HALF_OPEN -> CLOSED after Payment is
+restored. Compare the transition timestamps in Order's logs with the k6
+`Payment degraded` / `Payment restored` messages. The k6 summary reports
+latency by normal, degraded, and recovery phase; latency should fall during
+fail-fast fallback and successful orders should return during recovery.
+
+## 5. Saga test (1000 purchases of 20 tickets)
 
 The test calls the services directly (the gateway rate limiter would answer
 429 to almost everything), so open one terminal per port-forward:
@@ -75,7 +109,7 @@ docker run --rm -i -v "${PWD}/k6:/scripts" -e ORDER_URL=http://host.docker.inter
 docker run --rm -i -v "${PWD}/k6:/scripts" -e MODE=faults -e ORDER_URL=http://host.docker.internal:8002 -e INVENTORY_URL=http://host.docker.internal:8005 -e PAYMENT_URL=http://host.docker.internal:8004 grafana/k6:0.49.0 run /scripts/saga-test.js
 ```
 
-## 5. Raft leader failover under reservation load
+## 6. Raft leader failover under reservation load
 
 This test runs 100 continuous VUs against `POST /inventory/reserve`, while a
 separate k6 scenario watches each replica's Raft metrics. It reports the

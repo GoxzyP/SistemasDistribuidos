@@ -10,7 +10,7 @@ spec:
   project: default
   source:
     repoURL: https://github.com/GoxzyP/SistemasDistribuidos.git
-    targetRevision: parte5 
+    targetRevision: parte6 
     path: k8s                
   destination:
     server: https://kubernetes.default.svc
@@ -22,3 +22,12 @@ spec:
     syncOptions:
       - CreateNamespace=true
       - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    - group: apps
+      kind: StatefulSet
+      name: inventory
+      namespace: ticketmei
+      jqPathExpressions:
+        - .spec.volumeClaimTemplates[].apiVersion
+        - .spec.volumeClaimTemplates[].kind
