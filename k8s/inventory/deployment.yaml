@@ -20,7 +20,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: inventory
-          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:dev
+          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:1df1207a81c3469367f6214145b04116d9421c57
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
