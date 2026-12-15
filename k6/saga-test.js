@@ -132,12 +132,14 @@ else {
 }
 
 export const options = {
+  setupTimeout: '2m',
+  teardownTimeout: '2m',
   scenarios: {
     buyers: {
       executor: 'per-vu-iterations',
       vus: VUS,
       iterations: 1,
-      maxDuration: '2m',
+      maxDuration: '3m',
     },
   },
   thresholds,
@@ -241,7 +243,7 @@ export default function () {
     quantity: 1,
   });
 
-  const response = http.post(`${ORDER_URL}/orders`, body, { headers: JSON_HEADERS.headers, timeout: '60s' });
+  const response = http.post(`${ORDER_URL}/orders`, body, { headers: JSON_HEADERS.headers, timeout: '120s' });
   const duration = response.timings.duration;
 
   if (response.status === 201) {

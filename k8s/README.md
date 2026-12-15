@@ -4,8 +4,10 @@ Kustomize entry point: `k8s/kustomization.yaml` (namespace `ticketmei`).
 
 > The config files used by the ConfigMaps (`prometheus/prometheus.yml`,
 > `rabbitmq/enabled_plugins`, `grafana/provisioning/**`, `grafana/dashboards/*.json`)
-> are **copies** of the ones in the repository root, because Kustomize can only
-> read files inside `k8s/`. When you change one, change both.
+> are copies of the repository-root files because Kustomize can only read files
+> inside `k8s/`. The Kubernetes Prometheus config intentionally scrapes each
+> Inventory StatefulSet pod directly; keep that target list Kubernetes-specific.
+> When changing the other shared config, update both copies.
 
 ## 1. Run it by hand (to check the manifests)
 
@@ -77,21 +79,43 @@ docker run --rm -i -v "${PWD}/k6:/scripts" -e MODE=faults -e ORDER_URL=http://ho
 
 This test runs 100 continuous VUs against `POST /inventory/reserve`, while a
 separate k6 scenario watches each replica's Raft metrics. It reports the
-observed leader-election window, request error rate during recovery, final
-stock, and whether the surviving replicas have matching commit indexes.
+observed leader-election window, client recovery error rate, final stock, and
+whether the surviving replicas have matching commit indexes. The election-window
+error rate is calculated separately from timestamped k6 samples after the run.
 Use a dedicated event with enough stock; the test does not reset or restore
 stock and creates real reservations.
 
-Open one terminal per port-forward:
+The `Saga e Inventory` Grafana dashboard includes a `Raft replication and
+failover` row for leader role, term, commit index, replication p95 latency,
+reservation 5xx rate, and stock per replica.
+
+Open one terminal per Raft replica port-forward:
 
 ```powershell
-kubectl port-forward -n ticketmei svc/inventory 18005:8005
 kubectl port-forward -n ticketmei pod/inventory-0 18100:8005
 kubectl port-forward -n ticketmei pod/inventory-1 18101:8005
 kubectl port-forward -n ticketmei pod/inventory-2 18102:8005
 ```
 
-After the Service port-forward is ready, seed the dedicated test event once:
+Check the `raft_is_leader` metric on each port to find the current leader:
+
+```powershell
+curl.exe -s http://localhost:18100/metrics | Select-String '^raft_is_leader'
+curl.exe -s http://localhost:18101/metrics | Select-String '^raft_is_leader'
+curl.exe -s http://localhost:18102/metrics | Select-String '^raft_is_leader'
+```
+
+In another terminal, port-forward a pod that is not the current leader for the
+load traffic. For example, if `inventory-1` is the leader:
+
+```powershell
+kubectl port-forward -n ticketmei pod/inventory-0 18005:8005
+```
+
+Do not use a Service port-forward for the load traffic: `kubectl port-forward`
+selects one backing pod, and the tunnel can break if that pod is deleted.
+
+After the load port-forward is ready, seed the dedicated test event once:
 
 ```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:18005/inventory/stock `
@@ -106,7 +130,7 @@ docker run --rm -i -v "${PWD}/k6:/scripts" `
   -e INVENTORY_URL=http://host.docker.internal:18005 `
   -e REPLICA_URLS=http://host.docker.internal:18100,http://host.docker.internal:18101,http://host.docker.internal:18102 `
   -e EVENT_ID=evt-k6-raft -e VUS=100 -e DURATION=120s `
-  grafana/k6:0.49.0 run /scripts/raft-failover-test.js
+  grafana/k6:0.49.0 run --out json=/scripts/raft-events.json /scripts/raft-failover-test.js
 ```
 
 After k6 prints the baseline leader, identify its StatefulSet pod from the
@@ -124,8 +148,15 @@ The pod ordinal maps to `node_id` as follows: `inventory-0` is node `1`,
 The test's leader observer prints an upper-bound election window, measured
 from the last observed leader to the next observed leader. Replica metrics
 are sampled every 200 ms, so the reported time includes polling delay. At the end,
-the JSON summary reports successful reservations, expected out-of-stock
-responses, unexpected errors, transient failover error rate, overbooking
+run the timestamp-based error-rate analysis:
+
+```powershell
+node .\k6\analyze-raft-failover.mjs .\k6\raft-events.json
+```
+
+The analyzer counts reservation starts and unexpected reservation errors inside
+the recorded election windows. The k6 JSON summary also reports successful
+reservations, expected out-of-stock responses, client recovery rate, overbooking
 violations, and replica consistency. At least two replica port-forwards must
 remain reachable through teardown. The deleted pod's port-forward may need to
 be stopped after deletion; a restarted pod is not required for comparing the

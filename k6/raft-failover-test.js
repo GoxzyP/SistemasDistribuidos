@@ -13,15 +13,19 @@ const EVENT_ID = __ENV.EVENT_ID || 'evt-k6-raft';
 const VUS = Number(__ENV.VUS) || 100;
 const DURATION = __ENV.DURATION || '120s';
 const REQUEST_TIMEOUT = __ENV.REQUEST_TIMEOUT || '15s';
-const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' }, timeout: REQUEST_TIMEOUT };
 
 const reservationSuccesses = new Counter('raft_reservations_success');
 const reservationRejections = new Counter('raft_reservations_rejected');
 const reservationErrors = new Counter('raft_reservation_errors');
 const failoverRequests = new Counter('raft_failover_requests');
 const failoverErrors = new Counter('raft_failover_errors');
+const observedElections = new Counter('raft_observed_elections');
 const electionWindow = new Trend('raft_election_window_ms', true);
 const clientRecoveryWindow = new Trend('raft_client_recovery_ms', true);
+const reservationStartTimes = new Trend('raft_reservation_start_epoch_ms');
+const reservationErrorStartTimes = new Trend('raft_reservation_error_start_epoch_ms');
+const electionStartTimes = new Trend('raft_election_start_epoch_ms');
+const electionEndTimes = new Trend('raft_election_end_epoch_ms');
 const overbookingViolations = new Counter('raft_overbooking_violations');
 const consistencyViolations = new Counter('raft_consistency_violations');
 
@@ -43,7 +47,7 @@ export const options = {
   thresholds: {
     raft_overbooking_violations: ['count==0'],
     raft_consistency_violations: ['count==0'],
-    raft_election_window_ms: ['count>0'],
+    raft_observed_elections: ['count>0'],
   },
 };
 
@@ -127,8 +131,11 @@ export function reserveTickets(data) {
     quantity: 1,
   });
 
+  const requestStartedAt = Date.now();
+  reservationStartTimes.add(requestStartedAt);
   const response = http.post(`${INVENTORY_URL}/inventory/reserve`, body, {
-    ...JSON_HEADERS,
+    headers: { 'Content-Type': 'application/json' },
+    timeout: REQUEST_TIMEOUT,
     tags: { name: 'POST /inventory/reserve' },
     responseCallback: http.expectedStatuses(201, 409),
   });
@@ -151,6 +158,7 @@ export function reserveTickets(data) {
   }
 
   if (!isExpected) {
+    reservationErrorStartTimes.add(requestStartedAt);
     if (!recovering) {
       data.failoverStartedAt = observedAt;
       failoverRequests.add(1);
@@ -199,12 +207,19 @@ export function observeLeader(data) {
     if (data.electionStartedAt !== undefined) {
       const duration = now - data.electionStartedAt;
       electionWindow.add(duration);
+      observedElections.add(1);
+      electionStartTimes.add(data.electionStartedAt);
+      electionEndTimes.add(now);
       console.log(`Raft leader changed to node_id=${newLeader}; observed election window=${duration}ms`);
       data.previousLeader = newLeader;
       delete data.electionStartedAt;
     } else if (newLeader !== data.previousLeader) {
-      const duration = now - (data.lastPollAt || now);
+      const electionStartedAt = data.lastPollAt || now;
+      const duration = now - electionStartedAt;
       electionWindow.add(duration);
+      observedElections.add(1);
+      electionStartTimes.add(electionStartedAt);
+      electionEndTimes.add(now);
       console.log(`Raft leader changed from node_id=${data.previousLeader} to node_id=${newLeader}; observed election window<=${duration}ms`);
       data.previousLeader = newLeader;
     }
@@ -265,12 +280,12 @@ export function handleSummary(data) {
       errors: count('raft_reservation_errors'),
     },
     failover: {
-      observedElectionWindows: election.count || 0,
+      observedElectionWindows: count('raft_observed_elections'),
       electionWindowMs: election,
       clientRecoveryWindowMs: clientRecovery,
       requestsDuringObservedRecovery: failoverRequestCount,
       errorsDuringObservedRecovery: failoverErrorCount,
-      temporaryErrorRate: failoverRequestCount
+      clientRecoveryErrorRate: failoverRequestCount
         ? failoverErrorCount / failoverRequestCount
         : null,
     },

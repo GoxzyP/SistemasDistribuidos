@@ -30,6 +30,8 @@ spec:
               value: http://payment:8004
             - name: INVENTORY_URL
               value: http://inventory:8005
+            - name: INVENTORY_TIMEOUT_MS
+              value: "60000"
             - name: PAYMENT_TIMEOUT_MS
               value: "1000"
             - name: PAYMENT_MAX_ATTEMPTS
@@ -62,7 +64,7 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: 50m
-              memory: 64Mi
-            limits:
+              cpu: 250m
               memory: 256Mi
+            limits:
+              memory: 1Gi

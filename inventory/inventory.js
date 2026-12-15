@@ -135,6 +135,8 @@ const stocks = new Map();
 // process restarts.
 const reservations = new Map();
 const pendingCommandResults = new Map();
+let proposalQueue = Promise.resolve();
+let raftStepQueue = Promise.resolve();
 
 const initialStock = loadInitialStock();
 
@@ -204,8 +206,8 @@ const raftCommitIndex = new client.Gauge({
 
 const raftReplicationLatency = new client.Histogram({
   name: "raft_replication_latency_seconds",
-  help: "Time taken to replicate a log entry from leader to follower",
-  labelNames: ["node_id"],
+  help: "Time for a leader log-replication message to be processed by a follower",
+  labelNames: ["node_id", "follower_id"],
   buckets: [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10],
   registers: [register],
 });
@@ -451,7 +453,13 @@ function decodeEntry(rawEntry) {
 }
 // Propose a command to the Raft cluster, forwarding it to the leader if necessary.
 
-async function propose(command, forwardPath) {
+function propose(command, forwardPath) {
+  const result = proposalQueue.then(() => proposeNow(command, forwardPath));
+  proposalQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function proposeNow(command, forwardPath) {
   const requestId = randomUUID();
   const payload = JSON.stringify({ ...command, request_id: requestId });
   let resolveAppliedResult;
@@ -461,10 +469,10 @@ async function propose(command, forwardPath) {
   pendingCommandResults.set(requestId, resolveAppliedResult);
 
   try {
-    await raftNode.clientRequest(payload, {
+    await raftNode.schedulePropose(payload, {
       autoForward: true,
       waitFor: "apply",
-      timeout: 5000,
+      timeout: 15000,
     });
     const result = await appliedResult;
     return { proxied: false, result };
@@ -491,7 +499,7 @@ async function propose(command, forwardPath) {
       });
     }
 
-    return { proxied: true, data };
+    return { proxied: true, httpStatus: res.status, data };
   }
 }
 
@@ -529,7 +537,14 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use("/raft/step", express.json({ limit: "10mb" }));
 app.use(express.json());
+
+function stepRaftMessage(msg) {
+  const operation = raftStepQueue.then(() => raftNode.step(msg));
+  raftStepQueue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
 
 // ---------------------------------------------------------------------------
 // Endpoints
@@ -585,9 +600,11 @@ app.post("/inventory/reserve", async (req, res) => {
       "/inventory/reserve"
     );
 
-    const outcome = proposed?.proxied
-      ? proposed.data
-      : (proposed?.result ?? proposed);
+    if (proposed?.proxied) {
+      return res.status(proposed.httpStatus).json(proposed.data);
+    }
+
+    const outcome = proposed?.result ?? proposed;
 
     if (!Number.isInteger(outcome?.status) || !outcome.body) {
       throw new Error("Raft returned no applied reservation result");
@@ -661,9 +678,11 @@ app.post("/inventory/release", async (req, res) => {
       "/inventory/release"
     );
 
-    const outcome = proposed?.proxied
-      ? proposed.data
-      : (proposed?.result ?? proposed);
+    if (proposed?.proxied) {
+      return res.status(proposed.httpStatus).json(proposed.data);
+    }
+
+    const outcome = proposed?.result ?? proposed;
 
     const status = Number.isInteger(outcome?.status) ? outcome.status : 200;
     const responseBody = outcome?.body ?? {
@@ -680,6 +699,10 @@ app.post("/inventory/release", async (req, res) => {
 
     return res.status(status).json(responseBody);
   } catch (error) {
+    if (Number.isInteger(error?.status) && error.data) {
+      return res.status(error.status).json(error.data);
+    }
+
     console.error("Release proposal failed:", error);
     return res.status(503).json({
       error: "Could not release stock through Raft",
@@ -711,6 +734,30 @@ app.get("/inventory/:event_id", async (req, res) => {
       await raftNode.waitForCommit(readIdx, { localApply: true });
     }
   } catch (error) {
+    const leaderId = error?.code === "NotLeader"
+      ? await raft.resolveLeaderId(error, raftNode)
+      : null;
+    const leaderUrl = leaderId && leaderId !== String(raftNode.id)
+      ? raftPeerUrls.get(leaderId)
+      : null;
+
+    if (leaderUrl) {
+      try {
+        const leaderResponse = await fetch(
+          `${leaderUrl}/inventory/${encodeURIComponent(req.params.event_id)}`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        const body = await leaderResponse.text();
+        const contentType = leaderResponse.headers.get("content-type");
+
+        res.status(leaderResponse.status);
+        if (contentType) res.set("Content-Type", contentType);
+        return res.send(body);
+      } catch (forwardError) {
+        console.error("Forwarding stock read to Raft leader failed:", forwardError);
+      }
+    }
+
     console.error("readIndex failed:", error);
     console.error(`[inventory ${process.env.RAFT_ID || "unknown"}] readIndex failed:`, error?.code || error?.name, error?.message, "leaderId:", error?.leaderId);
     return res.status(503).json({
@@ -766,9 +813,11 @@ app.post("/inventory/stock", async (req, res) => {
       "/inventory/stock"
     );
 
-      const outcome = proposed?.proxied
-        ? proposed.data
-        : (proposed?.result ?? proposed);
+      if (proposed?.proxied) {
+        return res.status(proposed.httpStatus).json(proposed.data);
+      }
+
+      const outcome = proposed?.result ?? proposed;
 
       const eventId = String(body.event_id).trim();
       const stock = stocks?.get?.(eventId);
@@ -795,6 +844,10 @@ app.post("/inventory/stock", async (req, res) => {
       return res.status(statusCode).json(payload);
 
     } catch (error) {
+      if (Number.isInteger(error?.status) && error.data) {
+        return res.status(error.status).json(error.data);
+      }
+
       console.error("Stock update failed:", error);
 
       return res.status(503).json({
@@ -814,7 +867,9 @@ app.post("/inventory/stock", async (req, res) => {
 //     Prometheus).
 app.get("/metrics", async (req, res) => {
   try {
-    const status = await getRaftStatus();
+    const status = typeof raftNode?.status === "function"
+      ? await raftNode.status()
+      : null;
 
     if (status) {
       const labels = { node_id: process.env.RAFT_ID || "unknown" };
@@ -823,12 +878,12 @@ app.get("/metrics", async (req, res) => {
       raftCurrentTerm.set(labels, Number(status.term) || 0);
       raftCommitIndex.set(labels, Number(status.commitIndex) || 0);
     }
-
-    res.set("Content-Type", register.contentType);
-    res.end(await register.metrics());
   } catch (error) {
-    res.status(503).send("Raft metrics unavailable");
+    console.error("Failed to read Raft status for metrics:", error);
   }
+
+  res.set("Content-Type", register.contentType);
+  res.end(await register.metrics());
 });
 
 //raft endpoint to receive raft messages from other nodes
@@ -843,7 +898,7 @@ app.post("/raft/step", async (req, res) => {
   }
 
   try {
-    const result = await raftNode.step(msg);
+    const result = await stepRaftMessage(msg);
     return res.status(200).json({ ok: true, result: result ?? null });
   } catch (error) {
     console.error("Failed to step Raft message:", error);
@@ -897,6 +952,12 @@ async function startServer() {
   
   try {
     const { node, peerUrls } = await raft.createRaftReplica({
+      onReplicationLatency: (leaderId, followerId, seconds) => {
+        raftReplicationLatency.observe(
+          { node_id: leaderId, follower_id: followerId },
+          seconds
+        );
+      },
       apply: async (rawEntry) => {
       const command = decodeEntry(rawEntry);
       if (!command) return;

@@ -1124,6 +1124,320 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Raft replication and failover",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 38
+      },
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 19,
+      "title": "Raft leader by node (1 = leader)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 39
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "unit": "short",
+          "custom": {
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "raft_is_leader{job=\"inventory-raft\"}",
+          "legendFormat": "node {{node_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 20,
+      "title": "Raft current term by node",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 39
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "raft_current_term{job=\"inventory-raft\"}",
+          "legendFormat": "node {{node_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 21,
+      "title": "Raft commit index by node",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 47
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "raft_commit_index{job=\"inventory-raft\"}",
+          "legendFormat": "node {{node_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 22,
+      "title": "Raft replication latency (p95)",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 47
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le, node_id, follower_id) (rate(raft_replication_latency_seconds_bucket{job=\"inventory-raft\"}[1m])))",
+          "legendFormat": "leader {{node_id}} to follower {{follower_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 23,
+      "title": "Reservation 5xx responses per second",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 55
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "sum by (instance) (rate(inventory_requests_total{job=\"inventory-raft\",endpoint=\"/inventory/reserve\",http_status=~\"5..\"}[1m]))",
+          "legendFormat": "{{instance}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+      },
+      "id": 24,
+      "title": "Available stock per replica",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 55
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "fee65745-33c0-46e4-a40c-bab17936e9b7"
+          },
+          "editorMode": "code",
+          "expr": "inventory_available_tickets{job=\"inventory-raft\"}",
+          "legendFormat": "{{instance}} {{event_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
     }
   ],
   "refresh": "5s",
@@ -1142,6 +1456,6 @@
   "timezone": "",
   "title": "Saga e Inventory",
   "uid": "ticketmei-saga-inventory",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

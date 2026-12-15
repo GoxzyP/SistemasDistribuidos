@@ -20,39 +20,49 @@ export function parsePeers(rawPeers = '') {
 }
 
 // Creates an HTTP transport for Raft communication between nodes. It takes a map of peer URLs and returns an object with a send method that sends messages to the appropriate peer using HTTP POST requests.
-export function createHttpTransport(peerUrls) {
+export function createHttpTransport(peerUrls, onReplicationLatency) {
   return {
-    async send(fromId, msgs) {
-      for (const msg of msgs) {
+    async send(fromId, msgs = []) {
+      await Promise.all(msgs.map(async (msg) => {
         const baseUrl = peerUrls.get(String(msg.to));
-        if (!baseUrl) continue;
+        if (!baseUrl) return;
 
-        await fetch(`${baseUrl}/raft/step`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ fromId, msg }),
-        });
-      }
+        const startedAt = performance.now();
+        try {
+          const response = await fetch(`${baseUrl}/raft/step`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ fromId, msg }),
+            signal: AbortSignal.timeout(10000),
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+          }
+        } catch (error) {
+          console.warn(`[${fromId}] Could not deliver message to ${msg.to}:`, error.message);
+          return;
+        }
+
+        if (Array.isArray(msg.entries) && msg.entries.length > 0) {
+          onReplicationLatency?.(
+            String(fromId),
+            String(msg.to),
+            (performance.now() - startedAt) / 1000,
+          );
+        }
+      }));
     },
   };
 }
 
-const common = {
-  peers: parsePeers(),
-  electionTick: 10,
-  heartbeatTick: 1,
-  preVote: true,
-  checkQuorum: false,
-  transport,
-  apply: async () => {},
-  tickIntervalMs: 0 // manual ticking for determinism
-};
 
 
 export async function createRaftReplica({
   nodeId = process.env.RAFT_ID,
   rawPeers = process.env.RAFT_PEERS,
   dbPath = process.env.RAFT_DB_PATH || `/data/raft-${process.env.RAFT_ID}.sqlite`,
+  onReplicationLatency,
   apply,
 }) {
   const { peers, peerUrls } = parsePeers(rawPeers);
@@ -68,10 +78,10 @@ export async function createRaftReplica({
     heartbeatTick: 1,
     preVote: true,
     checkQuorum: false,
-    transport: createHttpTransport(peerUrls),
+    transport: createHttpTransport(peerUrls, onReplicationLatency),
     workerStorage: {
       kind: 'sqlite',
-      options: { path: dbPath },
+      options: { file: dbPath },
     },
     applyMode: 'main',
     apply,

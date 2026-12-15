@@ -22,9 +22,12 @@ scrape_configs:
     static_configs:
       - targets: ['payment:8004']
 
-  - job_name: 'inventory'
+  - job_name: 'inventory-raft'
     static_configs:
-      - targets: ['inventory:8005']
+      - targets:
+          - 'inventory-0.inventory-headless:8005'
+          - 'inventory-1.inventory-headless:8005'
+          - 'inventory-2.inventory-headless:8005'
 
   - job_name: 'rabbitmq'
     static_configs:

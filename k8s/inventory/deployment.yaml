@@ -3,9 +3,11 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: inventory
-  namespace: ticketmei
+  labels:
+    app: inventory
 spec:
   serviceName: inventory-headless
+  podManagementPolicy: Parallel
   replicas: 3
   selector:
     matchLabels:
@@ -18,8 +20,17 @@ spec:
       enableServiceLinks: false
       containers:
         - name: inventory
-          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:c660f5b7500d6243b14f25dbffb58acd4d1ac370
+          image: ghcr.io/goxzyp/sistemasdistribuidos/inventory:dev
           imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              idx="${HOSTNAME##*-}"
+              export RAFT_ID="$((idx + 1))"
+              export RAFT_DB_PATH="/data/raft/raft.sqlite"
+              exec node inventory.js
           ports:
             - name: http
               containerPort: 8005
@@ -28,24 +39,23 @@ spec:
           env:
             - name: PORT
               value: "8005"
-            - name: RAFT_PORT
-              value: "9005"
-            - name: PEERS
-              value: "inventory-0.inventory-headless.ticketmei.svc.cluster.local:9005,inventory-1.inventory-headless.ticketmei.svc.cluster.local:9005,inventory-2.inventory-headless.ticketmei.svc.cluster.local:9005"
-            - name: DATA_DIR
-              value: "/data/raft"
+            - name: RAFT_PEERS
+              value: "1=http://inventory-0.inventory-headless:8005,2=http://inventory-1.inventory-headless:8005,3=http://inventory-2.inventory-headless:8005"
           readinessProbe:
             httpGet:
               path: /metrics
               port: 8005
             initialDelaySeconds: 3
             periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /metrics
               port: 8005
             initialDelaySeconds: 15
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 5
           resources:
             requests:
               cpu: 50m
